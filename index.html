@@ -59,7 +59,7 @@
       --bg: #06070a;
       --bg2: #0d1017;
       --surface: rgba(18, 22, 33, 0.82);
-      --surface2: rgba(24, 29, 43, 0.94);
+      --surface2: rgba(24, 29, 43, 0.95);
       --border: rgba(255, 255, 255, 0.09);
       --border-light: rgba(255, 255, 255, 0.17);
       --primary: #3b82f6;
@@ -73,43 +73,43 @@
 
     [data-theme="emerald"] {
       --bg: #031510; --bg2: #06241c;
-      --surface: rgba(7, 38, 30, 0.82); --surface2: rgba(11, 56, 44, 0.94);
+      --surface: rgba(7, 38, 30, 0.82); --surface2: rgba(11, 56, 44, 0.95);
       --primary: #10b981; --primary-2: #34d399;
       --primary-glow: rgba(16, 185, 129, 0.35); --accent: #06b6d4;
     }
     [data-theme="ocean"] {
       --bg: #041322; --bg2: #08223b;
-      --surface: rgba(10, 39, 66, 0.82); --surface2: rgba(14, 55, 92, 0.94);
+      --surface: rgba(10, 39, 66, 0.82); --surface2: rgba(14, 55, 92, 0.95);
       --primary: #06b6d4; --primary-2: #22d3ee;
       --primary-glow: rgba(6, 182, 212, 0.35); --accent: #3b82f6;
     }
     [data-theme="cherry"] {
       --bg: #16040c; --bg2: #280817;
-      --surface: rgba(48, 10, 28, 0.82); --surface2: rgba(72, 14, 40, 0.94);
+      --surface: rgba(48, 10, 28, 0.82); --surface2: rgba(72, 14, 40, 0.95);
       --primary: #f43f5e; --primary-2: #fb7185;
       --primary-glow: rgba(244, 63, 94, 0.35); --accent: #ec4899;
     }
     [data-theme="sunset"] {
       --bg: #110c24; --bg2: #1f1640;
-      --surface: rgba(36, 26, 72, 0.82); --surface2: rgba(52, 38, 102, 0.94);
+      --surface: rgba(36, 26, 72, 0.82); --surface2: rgba(52, 38, 102, 0.95);
       --primary: #f59e0b; --primary-2: #fbbf24;
       --primary-glow: rgba(245, 158, 11, 0.35); --accent: #f97316;
     }
     [data-theme="amethyst"] {
       --bg: #0d061a; --bg2: #1a0b33;
-      --surface: rgba(31, 14, 59, 0.82); --surface2: rgba(46, 22, 87, 0.94);
+      --surface: rgba(31, 14, 59, 0.82); --surface2: rgba(46, 22, 87, 0.95);
       --primary: #a855f7; --primary-2: #c084fc;
       --primary-glow: rgba(168, 85, 247, 0.35); --accent: #ec4899;
     }
     [data-theme="titanium"] {
       --bg: #090a0c; --bg2: #14161b;
-      --surface: rgba(28, 31, 38, 0.85); --surface2: rgba(40, 44, 54, 0.95);
+      --surface: rgba(28, 31, 38, 0.85); --surface2: rgba(40, 44, 54, 0.96);
       --primary: #64748b; --primary-2: #cbd5e1;
       --primary-glow: rgba(148, 163, 184, 0.28); --accent: #475569;
     }
     [data-theme="lava"] {
       --bg: #140604; --bg2: #260b06;
-      --surface: rgba(48, 15, 9, 0.82); --surface2: rgba(68, 22, 12, 0.94);
+      --surface: rgba(48, 15, 9, 0.82); --surface2: rgba(68, 22, 12, 0.95);
       --primary: #f97316; --primary-2: #fb923c;
       --primary-glow: rgba(249, 115, 22, 0.38); --accent: #ef4444;
     }
@@ -242,11 +242,11 @@ const S = {
   get: (k, d) => { try { const v = localStorage.getItem(k); return v != null ? JSON.parse(v) : d; } catch { return d; } },
   set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { console.warn('Storage error', e); } }
 };
-const VER = 'v34';
+const VER = 'v35';
 const uid = () => (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('id_' + Date.now() + '_' + Math.random().toString(36).slice(2));
 const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch {} };
 
-/* Local timezone date keys (resets accurately at 00:00 Israel/Local Time!) */
+/* Local timezone date keys (noon-anchored to eliminate UTC / DST off-by-one bugs!) */
 function getLocalDateKey(d = new Date()) {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -254,45 +254,66 @@ function getLocalDateKey(d = new Date()) {
   return `${y}-${m}-${day}`;
 }
 
+function parseLocalDateKey(ds) {
+  const [y, m, day] = String(ds).split('-').map(Number);
+  return new Date(y, (m || 1) - 1, day || 1, 12, 0, 0);
+}
+
+function formatShortHebDate(ds) {
+  const parts = String(ds).split('-');
+  if (parts.length !== 3) return ds;
+  return `${parts[2]}/${parts[1]}`;
+}
+
 function getSundayWeekKey(d = new Date()) {
-  const sun = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  sun.setDate(sun.getDate() - sun.getDay()); // Sunday = 0
+  const sun = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12, 0, 0);
+  sun.setDate(sun.getDate() - sun.getDay());
   return getLocalDateKey(sun);
 }
 
-/* Rock-solid iOS Safari Modal Scroll Lock with ZERO jump on close */
+/* Reference-counted Modal Scroll Lock (supports nested modals with ZERO jump!) */
+let __modalLockCount = 0;
+let __modalLockedY = 0;
+let __modalPrevStyles = null;
+
 function useModalScrollLock() {
   useLayoutEffect(() => {
-    const savedY = window.scrollY || window.pageYOffset || 0;
     const body = document.body;
     const html = document.documentElement;
-    const prevHtmlOverflow = html.style.overflow;
-    const prev = {
-      position: body.style.position,
-      top: body.style.top,
-      left: body.style.left,
-      right: body.style.right,
-      width: body.style.width,
-      overflow: body.style.overflow,
-    };
-
-    html.style.overflow = 'hidden';
-    body.style.position = 'fixed';
-    body.style.top = `-${savedY}px`;
-    body.style.left = '0';
-    body.style.right = '0';
-    body.style.width = '100%';
-    body.style.overflow = 'hidden';
+    if (__modalLockCount === 0) {
+      __modalLockedY = window.scrollY || window.pageYOffset || 0;
+      __modalPrevStyles = {
+        htmlOverflow: html.style.overflow,
+        position: body.style.position,
+        top: body.style.top,
+        left: body.style.left,
+        right: body.style.right,
+        width: body.style.width,
+        overflow: body.style.overflow,
+      };
+      html.style.overflow = 'hidden';
+      body.style.position = 'fixed';
+      body.style.top = `-${__modalLockedY}px`;
+      body.style.left = '0';
+      body.style.right = '0';
+      body.style.width = '100%';
+      body.style.overflow = 'hidden';
+    }
+    __modalLockCount += 1;
 
     return () => {
-      html.style.overflow = prevHtmlOverflow;
-      body.style.position = prev.position;
-      body.style.top = prev.top;
-      body.style.left = prev.left;
-      body.style.right = prev.right;
-      body.style.width = prev.width;
-      body.style.overflow = prev.overflow;
-      window.scrollTo(0, savedY);
+      __modalLockCount = Math.max(0, __modalLockCount - 1);
+      if (__modalLockCount === 0 && __modalPrevStyles) {
+        html.style.overflow = __modalPrevStyles.htmlOverflow;
+        body.style.position = __modalPrevStyles.position;
+        body.style.top = __modalPrevStyles.top;
+        body.style.left = __modalPrevStyles.left;
+        body.style.right = __modalPrevStyles.right;
+        body.style.width = __modalPrevStyles.width;
+        body.style.overflow = __modalPrevStyles.overflow;
+        window.scrollTo(0, __modalLockedY);
+        __modalPrevStyles = null;
+      }
     };
   }, []);
 }
@@ -319,8 +340,8 @@ const DAY_LET = ['א','ב','ג','ד','ה','ו','ש'];
 
 const DEF_CATS = [
   {id:'c1', name:'Upper A', hex:'#3b82f6', icon:'dumbbell', exercises:[
-    {id:'h1', name:'דחיקת חזה עליון (סמיט/חופשי)', sets:2, reps:10, weight:'22.5', notes:'', setDetails: [{reps:10, weight:'22.5', type:'N', done:false}, {reps:10, weight:'22.5', type:'N', done:false}]},
-    {id:'g1', name:'חתירה במכונה (אדומה)', sets:2, reps:10, weight:'37.5', notes:'', setDetails: [{reps:10, weight:'37.5', type:'N', done:false}, {reps:10, weight:'37.5', type:'N', done:false}]}
+    {id:'h1', name:'דחיקת חזה עליון (סמיט/חופשי)', sets:2, reps:10, weight:'22.5', notes:'', setDetails: [{reps:10, weight:'22.5', type:'N', done:false}, {reps:10, weight:'22.5', type:'N', done:false}], weightHistory: []},
+    {id:'g1', name:'חתירה במכונה (אדומה)', sets:2, reps:10, weight:'37.5', notes:'', setDetails: [{reps:10, weight:'37.5', type:'N', done:false}, {reps:10, weight:'37.5', type:'N', done:false}], weightHistory: []}
   ]}
 ];
 const DEF_SCHED = {0:'c1', 1:null, 2:null, 3:null, 4:null, 5:null, 6:null};
@@ -353,6 +374,7 @@ const ICONS = {
   target: <><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></>,
   home: <><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></>,
   barChart: <><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></>,
+  trend: <><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></>,
   calendar: <><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></>,
   check: <polyline points="20 6 9 17 4 12"/>,
   x: <><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></>,
@@ -410,7 +432,7 @@ const ProgressRing = React.memo(({ pct = 0, size = 58, stroke = 5.5, color = 'va
 
 /* ── MATH & STATS HELPERS ── */
 function parseFirstWeight(wStr) {
-  if (!wStr) return 0;
+  if (wStr === null || wStr === undefined) return 0;
   const m = String(wStr).match(/(\d+(\.\d+)?)/);
   return m ? parseFloat(m[1]) : 0;
 }
@@ -419,7 +441,7 @@ function calc1RM(weightStr, reps) {
   const w = parseFirstWeight(weightStr);
   const r = parseInt(reps) || 0;
   if (w <= 0 || r <= 0) return 0;
-  if (r === 1) return w;
+  if (r === 1) return Math.round(w);
   return Math.round(w * (1 + r / 30));
 }
 
@@ -447,8 +469,7 @@ function calcCategoryMetrics(cat) {
 
 function calcStats(history, todayKey) {
   const safeHist = history && typeof history === 'object' ? history : {};
-  const parts = todayKey.split('-').map(Number);
-  const today = new Date(parts[0], parts[1] - 1, parts[2]);
+  const today = parseLocalDateKey(todayKey);
   let streak = 0, d = new Date(today);
   
   if (!safeHist[todayKey] || safeHist[todayKey]?.status !== 'done') d.setDate(d.getDate() - 1);
@@ -460,7 +481,7 @@ function calcStats(history, todayKey) {
   
   const entries = Object.entries(safeHist);
   const totalDone = entries.filter(([, r]) => r?.status === 'done').length;
-  const mStart = getLocalDateKey(new Date(today.getFullYear(), today.getMonth(), 1));
+  const mStart = getLocalDateKey(new Date(today.getFullYear(), today.getMonth(), 1, 12, 0, 0));
   const monthDone = entries.filter(([dt, r]) => dt >= mStart && r?.status === 'done').length;
   const monthMissed = entries.filter(([dt, r]) => dt >= mStart && r?.status === 'missed').length;
   
@@ -495,22 +516,25 @@ const Toggle = ({ label, sub, checked, onChange, icon }) => (
 );
 
 /* ── UNIVERSAL BOTTOM SHEET WRAPPER (LOCKED BACKGROUND SCROLL) ── */
-function SheetModal({ title, subtitle, onClose, footer, children, maxWidth = 'max-w-md' }) {
+function SheetModal({ title, subtitle, onClose, footer, children, maxWidth = 'max-w-md', zIndex = 200, headerExtra = null }) {
   useModalScrollLock();
   return (
-    <div className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center p-3 pb-5 fade-in modal-backdrop"
-         style={{ background: 'rgba(0,0,0,0.82)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)' }}
+    <div className="fixed inset-0 flex items-end sm:items-center justify-center p-3 pb-5 fade-in modal-backdrop"
+         style={{ zIndex, background: 'rgba(0,0,0,0.82)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)' }}
          onClick={onClose}>
-      <div className={`bento-card-elevated w-full ${maxWidth} relative sheet-up max-h-[85vh] flex flex-col overflow-hidden`}
+      <div className={`bento-card-elevated w-full ${maxWidth} relative sheet-up max-h-[86vh] flex flex-col overflow-hidden`}
            dir="rtl" onClick={e => e.stopPropagation()}>
-        <div className="flex justify-between items-center px-5 pt-4 pb-3 border-b border-white/10 bg-black/25 flex-shrink-0">
-          <div className="min-w-0 pl-2">
-            {subtitle && <span className="text-[10px] font-black uppercase tracking-wider text-gray-400 block">{subtitle}</span>}
-            <h3 className="text-lg font-black text-white truncate">{title}</h3>
+        <div className="px-5 pt-4 pb-3 border-b border-white/10 bg-black/25 flex-shrink-0">
+          <div className="flex justify-between items-center gap-2">
+            <div className="min-w-0 pl-2">
+              {subtitle && <span className="text-[10px] font-black uppercase tracking-wider text-gray-400 block">{subtitle}</span>}
+              <h3 className="text-lg font-black text-white truncate">{title}</h3>
+            </div>
+            <button type="button" onClick={onClose} className="px-3.5 py-2 rounded-2xl btn-press bg-white/10 text-white font-black text-xs flex items-center gap-1.5 border border-white/10 flex-shrink-0">
+              <span>סגור</span> <Ic n="x" size={15}/>
+            </button>
           </div>
-          <button type="button" onClick={onClose} className="px-3.5 py-2 rounded-2xl btn-press bg-white/10 text-white font-black text-xs flex items-center gap-1.5 border border-white/10 flex-shrink-0">
-            <span>סגור</span> <Ic n="x" size={15}/>
-          </button>
+          {headerExtra && <div className="mt-3">{headerExtra}</div>}
         </div>
 
         <div className="p-5 overflow-y-auto no-scroll flex-1 modal-scroll-area">
@@ -527,8 +551,134 @@ function SheetModal({ title, subtitle, onClose, footer, children, maxWidth = 'ma
   );
 }
 
+/* ── INTERACTIVE PER-EXERCISE PROGRESS CHART (SVG) ── */
+function ExerciseProgressChart({ history, metric, color }) {
+  const [selectedIdx, setSelectedIdx] = useState(null);
+  const gradId = useMemo(() => 'g_' + Math.random().toString(36).slice(2, 8), []);
+
+  const validPoints = useMemo(() => {
+    return (history || [])
+      .map(item => ({
+        ...item,
+        val: metric === '1rm' ? (item.est1RM || calc1RM(item.weight, item.reps)) : parseFirstWeight(item.weight)
+      }))
+      .filter(p => p.val > 0)
+      .slice(-14);
+  }, [history, metric]);
+
+  useEffect(() => {
+    setSelectedIdx(validPoints.length > 0 ? validPoints.length - 1 : null);
+  }, [validPoints.length, metric]);
+
+  if (validPoints.length === 0) {
+    return (
+      <div className="p-6 rounded-2xl bg-black/30 border border-white/5 text-center">
+        <div className="w-11 h-11 rounded-2xl bg-white/5 flex items-center justify-center mx-auto mb-2.5 text-gray-500">
+          <Ic n="trend" size={22}/>
+        </div>
+        <div className="text-xs font-black text-gray-300">עדיין אין היסטוריית משקלים לתרגיל זה</div>
+        <p className="text-[11px] text-gray-500 mt-1">כל עדכון משקל שתשמור יתועד אוטומטית ויצייר כאן גרף התקדמות.</p>
+      </div>
+    );
+  }
+
+  const W = 320, H = 148, padX = 22, padTop = 22, padBot = 26;
+  const vals = validPoints.map(p => p.val);
+  let minV = Math.min(...vals);
+  let maxV = Math.max(...vals);
+  if (minV === maxV) {
+    minV = Math.max(0, minV - 2.5);
+    maxV = maxV + 2.5;
+  } else {
+    const pad = (maxV - minV) * 0.16;
+    minV = Math.max(0, minV - pad);
+    maxV = maxV + pad;
+  }
+  const range = maxV - minV || 1;
+
+  const coords = validPoints.map((p, i) => {
+    const x = validPoints.length === 1
+      ? W / 2
+      : padX + (i / (validPoints.length - 1)) * (W - padX * 2);
+    const y = padTop + (1 - (p.val - minV) / range) * (H - padTop - padBot);
+    return { ...p, x, y, i };
+  });
+
+  const linePts = coords.map(c => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+  const areaPts = coords.length >= 2
+    ? `${coords[0].x.toFixed(1)},${(H - padBot).toFixed(1)} ${linePts} ${coords[coords.length - 1].x.toFixed(1)},${(H - padBot).toFixed(1)}`
+    : '';
+
+  const activePoint = selectedIdx !== null && coords[selectedIdx] ? coords[selectedIdx] : coords[coords.length - 1];
+
+  return (
+    <div className="p-3.5 rounded-2xl bg-black/35 border border-white/10">
+      {activePoint && (
+        <div className="flex justify-between items-center mb-2 px-1">
+          <span className="text-[11px] font-bold text-gray-400">תאריך: {formatShortHebDate(activePoint.date)}</span>
+          <span className="text-xs font-black px-2.5 py-0.5 rounded-lg bg-white/10 text-white">
+            {activePoint.val} ק"ג {metric === '1rm' ? '(1RM)' : activePoint.reps ? `• ${activePoint.reps} חז'` : ''}
+          </span>
+        </div>
+      )}
+
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-36 overflow-visible" dir="ltr">
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={color} stopOpacity="0.38" />
+            <stop offset="100%" stopColor={color} stopOpacity="0.0" />
+          </linearGradient>
+        </defs>
+
+        {/* Subtle Horizontal Grid */}
+        {[0, 0.5, 1].map((t, idx) => {
+          const y = padTop + t * (H - padTop - padBot);
+          const labelVal = Math.round((maxV - t * range) * 10) / 10;
+          return (
+            <g key={idx}>
+              <line x1={padX} y1={y} x2={W - padX} y2={y} stroke="rgba(255,255,255,0.07)" strokeDasharray="3 3" />
+              <text x={padX - 4} y={y + 3} textAnchor="end" fill="#64748b" fontSize="8.5" fontWeight="700">{labelVal}</text>
+            </g>
+          );
+        })}
+
+        {coords.length >= 2 && (
+          <>
+            <polygon points={areaPts} fill={`url(#${gradId})`} />
+            <polyline fill="none" stroke={color} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" points={linePts} />
+          </>
+        )}
+
+        {coords.map((c) => {
+          const isSel = activePoint && c.i === activePoint.i;
+          return (
+            <g key={c.i} onClick={() => { haptic(8); setSelectedIdx(c.i); }} style={{ cursor: 'pointer' }}>
+              <circle cx={c.x} cy={c.y} r="13" fill="transparent" />
+              <circle cx={c.x} cy={c.y} r={isSel ? 5.5 : 3.5} fill={isSel ? '#ffffff' : color} stroke={color} strokeWidth={isSel ? 2.5 : 1.5} />
+              {(isSel || coords.length <= 5) && (
+                <text x={c.x} y={c.y - 9} textAnchor="middle" fill={isSel ? '#ffffff' : '#94a3b8'} fontSize="9.5" fontWeight="900">
+                  {c.val}
+                </text>
+              )}
+              {(c.i === 0 || c.i === coords.length - 1 || isSel) && (
+                <text x={c.x} y={H - 6} textAnchor="middle" fill={isSel ? '#e2e8f0' : '#64748b'} fontSize="8.5" fontWeight="700">
+                  {formatShortHebDate(c.date)}
+                </text>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+
+      {coords.length === 1 && (
+        <p className="text-[10px] text-center text-gray-500 mt-1">נקודה ראשונה נרשמה — באימון הבא שתעדכן משקל יופיע קו מגמה מלא.</p>
+      )}
+    </div>
+  );
+}
+
 /* ── CATEGORY EDIT MODAL (NAME + COLOR + ICON + ASSIGNED DAYS) ── */
-function CategoryEditModal({ category, schedule, allCategories, onSave, onClose }) {
+function CategoryEditModal({ category, isNew = false, schedule, allCategories, onSave, onClose }) {
   const [d, setD] = useState({ ...category });
   const [days, setDays] = useState(() => {
     const arr = [];
@@ -545,13 +695,15 @@ function CategoryEditModal({ category, schedule, allCategories, onSave, onClose 
 
   return (
     <SheetModal
-      title="עריכת תוכנית אימון"
-      subtitle="שם, עיצוב ושיבוץ ימים"
+      title={isNew ? 'תוכנית אימון חדשה' : 'עריכת תוכנית אימון'}
+      subtitle="שם, צבע, אייקון ושיבוץ ימים"
       onClose={onClose}
+      zIndex={230}
       footer={
         <div className="flex gap-2.5">
-          <button type="button" onClick={() => onSave(d, days)} className="flex-[2] p-3.5 rounded-2xl font-black text-white text-base btn-press shadow-lg" style={{background: d.hex}}>
-            שמור תוכנית
+          <button type="button" onClick={() => onSave({ ...d, name: d.name.trim() || 'תוכנית אימון' }, days)}
+            className="flex-[2] p-3.5 rounded-2xl font-black text-white text-base btn-press shadow-lg" style={{background: d.hex}}>
+            {isNew ? 'צור תוכנית אימון' : 'שמור שינויים'}
           </button>
           <button type="button" onClick={onClose} className="flex-1 p-3.5 rounded-2xl font-bold text-gray-300 bg-white/10 btn-press text-sm">
             ביטול
@@ -563,13 +715,13 @@ function CategoryEditModal({ category, schedule, allCategories, onSave, onClose 
         <div>
           <label className="text-xs font-bold mb-1.5 block text-gray-400">שם האימון</label>
           <input className="w-full p-3.5 rounded-2xl styled-input font-bold text-right"
-            value={d.name} onChange={e => setD({...d, name: e.target.value})} placeholder="לדוגמה: Upper A" />
+            value={d.name} onChange={e => setD({...d, name: e.target.value})} placeholder="לדוגמה: Upper A / רגליים" />
         </div>
 
         <div>
           <div className="flex justify-between items-center mb-2">
-            <label className="text-xs font-bold text-gray-400">ימי אימון קבועים בשבוע</label>
-            <span className="text-[11px] font-bold" style={{color: d.hex}}>{days.length > 0 ? `${days.length} ימים נבחרו` : 'ללא יום קבוע'}</span>
+            <label className="text-xs font-bold text-gray-400">שיבוץ לימי השבוע</label>
+            <span className="text-[11px] font-bold" style={{color: d.hex}}>{days.length > 0 ? `${days.length} ימים משובצים` : 'ללא יום קבוע'}</span>
           </div>
           <div className="grid grid-cols-7 gap-1.5">
             {DAY_LET.map((letDay, di) => {
@@ -584,12 +736,12 @@ function CategoryEditModal({ category, schedule, allCategories, onSave, onClose 
                     color: active ? '#fff' : 'var(--muted)'
                   }}>
                   <span className="text-sm font-black">{letDay}</span>
-                  {otherCat && <span className="w-1.5 h-1.5 rounded-full opacity-70" style={{backgroundColor: otherCat.hex}} title={otherCat.name}/>}
+                  {otherCat && <span className="w-1.5 h-1.5 rounded-full opacity-75" style={{backgroundColor: otherCat.hex}} title={otherCat.name}/>}
                 </button>
               );
             })}
           </div>
-          <p className="text-[10px] text-gray-500 mt-1.5">נקודה צבעונית מסמנת יום שבו משובץ כרגע אימון אחר — לחיצה תחליף אותו.</p>
+          <p className="text-[10px] text-gray-500 mt-1.5">נקודה צבעונית מסמנת יום שבו משובצת תוכנית אחרת — לחיצה תחליף אותה.</p>
         </div>
 
         <div>
@@ -604,7 +756,7 @@ function CategoryEditModal({ category, schedule, allCategories, onSave, onClose 
         </div>
 
         <div>
-          <label className="text-xs font-bold mb-2 block text-gray-400">אייקון</label>
+          <label className="text-xs font-bold mb-2 block text-gray-400">לוגו / אייקון</label>
           <div className="grid grid-cols-6 gap-2">
             {ICON_LIST.map(ic => (
               <button key={ic} type="button" onClick={() => { haptic(8); setD({...d, icon: ic}); }}
@@ -619,16 +771,146 @@ function CategoryEditModal({ category, schedule, allCategories, onSave, onClose 
   );
 }
 
-/* ── EXERCISE EDIT MODAL ── */
-function ExerciseEditModal({ exercise, catHex, onSave, onClose, prefs }) {
+/* ── UNIFIED PROGRAMS & WEEKLY SCHEDULE HUB ── */
+function ProgramsAndScheduleSheet({ initialTab = 'programs', cats, sched, setSched, onAddNew, onEditCat, onMoveCat, onDeleteCat, onOpenCat, onClose }) {
+  const [tab, setTab] = useState(initialTab);
+
+  return (
+    <SheetModal
+      title="תוכניות וימי אימון"
+      subtitle="ניהול מלא במקום אחד"
+      onClose={onClose}
+      headerExtra={
+        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-black/45 border border-white/10">
+          <button type="button" onClick={() => { haptic(8); setTab('programs'); }}
+            className={`py-2 rounded-xl text-xs font-black transition-all btn-press ${tab === 'programs' ? 'bg-white/15 text-white shadow-sm' : 'text-gray-400'}`}>
+            התוכניות שלי ({cats.length})
+          </button>
+          <button type="button" onClick={() => { haptic(8); setTab('schedule'); }}
+            className={`py-2 rounded-xl text-xs font-black transition-all btn-press ${tab === 'schedule' ? 'bg-white/15 text-white shadow-sm' : 'text-gray-400'}`}>
+            לו״ז שבועי (א׳–ש׳)
+          </button>
+        </div>
+      }
+      footer={
+        <button type="button" onClick={() => { haptic(12); onAddNew(); }}
+          className="w-full py-3.5 rounded-2xl font-black text-white text-sm flex items-center justify-center gap-2 btn-press shadow-lg"
+          style={{ background: 'var(--primary)' }}>
+          <Ic n="plus" size={18}/> <span>הוסף תוכנית / יום אימון חדש</span>
+        </button>
+      }
+    >
+      {tab === 'programs' ? (
+        <div className="space-y-3">
+          {cats.map((cat, idx) => {
+            const assignedDays = [0,1,2,3,4,5,6].filter(d => sched[d] === cat.id);
+            return (
+              <div key={cat.id} className="p-3.5 rounded-2xl bg-black/30 border border-white/8 flex items-center gap-3 relative overflow-hidden">
+                <div className="absolute top-0 right-0 w-1 h-full" style={{backgroundColor: cat.hex}}/>
+                <div className="flex flex-col gap-1 pr-1">
+                  <button type="button" onClick={() => onMoveCat(idx, -1)} disabled={idx === 0}
+                    className={`p-1.5 rounded-lg bg-white/5 text-gray-300 btn-press ${idx === 0 ? 'opacity-25' : ''}`}>
+                    <Ic n="arrowUp" size={13}/>
+                  </button>
+                  <button type="button" onClick={() => onMoveCat(idx, 1)} disabled={idx === cats.length - 1}
+                    className={`p-1.5 rounded-lg bg-white/5 text-gray-300 btn-press ${idx === cats.length - 1 ? 'opacity-25' : ''}`}>
+                    <Ic n="arrowDown" size={13}/>
+                  </button>
+                </div>
+
+                <div className="w-10 h-10 rounded-2xl flex items-center justify-center flex-shrink-0"
+                     style={{ background: `${cat.hex}22`, color: cat.hex, border: `1px solid ${cat.hex}40` }}>
+                  <Ic n={cat.icon} size={20}/>
+                </div>
+
+                <div className="flex-1 min-w-0 cursor-pointer" onClick={() => onEditCat(cat, idx)}>
+                  <div className="font-black text-sm text-white truncate">{cat.name}</div>
+                  <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                    <span className="text-[10px] font-bold text-gray-400">{(cat.exercises || []).length} תרגילים</span>
+                    <span className="text-gray-600 text-[10px]">•</span>
+                    {assignedDays.length > 0 ? (
+                      assignedDays.map(d => (
+                        <span key={d} className="text-[10px] font-black px-1.5 py-0.5 rounded-md"
+                              style={{ background: `${cat.hex}25`, color: cat.hex }}>
+                          {DAY_LET[d]}׳
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-[10px] text-gray-500 font-bold">ללא יום קבוע</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  <button type="button" onClick={() => onEditCat(cat, idx)}
+                    className="p-2.5 rounded-xl bg-white/10 text-white btn-press" title="ערוך שם, צבע וימים">
+                    <Ic n="edit" size={15}/>
+                  </button>
+                  <button type="button" onClick={() => { onClose(); onOpenCat(cat.id); }}
+                    className="px-2.5 py-2.5 rounded-xl bg-white/5 text-gray-300 border border-white/10 text-[11px] font-black btn-press">
+                    תרגילים
+                  </button>
+                  <button type="button" onClick={() => onDeleteCat(idx)}
+                    className="p-2.5 rounded-xl bg-rose-500/15 text-rose-400 border border-rose-500/20 btn-press" title="מחק תוכנית">
+                    <Ic n="trash" size={15}/>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+          {cats.length === 0 && (
+            <p className="text-center text-xs text-gray-400 py-6">אין עדיין תוכניות אימון. לחץ למטה כדי להוסיף את הראשונה.</p>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {[0, 1, 2, 3, 4, 5, 6].map(di => {
+            const pid = sched[di];
+            const c = cats.find(x => x.id === pid);
+            return (
+              <div key={di} className="flex items-center gap-2.5 p-3 rounded-2xl bg-black/30 border border-white/8">
+                <div className="w-9 h-9 rounded-xl flex items-center justify-center text-xs font-black flex-shrink-0"
+                     style={{ background: c ? `${c.hex}28` : 'rgba(255,255,255,0.06)', color: c ? c.hex : '#94a3b8' }}>
+                  {DAY_LET[di]}
+                </div>
+                <span className="text-xs font-black w-12 text-gray-200 flex-shrink-0">{DAY_NAMES[di]}</span>
+                <select className="flex-1 p-2.5 rounded-xl text-xs font-bold styled-input" dir="rtl"
+                  value={pid || ''}
+                  onChange={e => { haptic(10); setSched(prev => ({ ...prev, [di]: e.target.value || null })); }}>
+                  <option value="" className="text-black">☕ יום מנוחה</option>
+                  {cats.map(cat => <option key={cat.id} value={cat.id} className="text-black">{cat.name}</option>)}
+                </select>
+                {c && (
+                  <button type="button" onClick={() => onEditCat(c, cats.findIndex(x => x.id === c.id))}
+                    className="p-2.5 rounded-xl bg-white/5 text-gray-300 btn-press flex-shrink-0" title="ערוך תוכנית זו">
+                    <Ic n="edit" size={14}/>
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </SheetModal>
+  );
+}
+
+/* ── EXERCISE EDIT MODAL (2 CLEAN TABS: EDIT & SETS | PROGRESS GRAPH & HISTORY) ── */
+function ExerciseEditModal({ exercise, catHex, todayKey, onSave, onClose, prefs }) {
+  const [activeTab, setActiveTab] = useState('edit'); // 'edit' | 'history'
+  const [chartMetric, setChartMetric] = useState('weight'); // 'weight' | '1rm'
+  const [manualW, setManualW] = useState('');
+  const [manualR, setManualR] = useState('');
+
   const [d, setD] = useState(() => {
-    const init = { notes: '', setDetails: [], ...exercise };
+    const init = { notes: '', setDetails: [], weightHistory: [], ...exercise };
     const numSets = parseInt(init.sets) || 0;
     const details = [...(init.setDetails || [])];
     while (details.length < numSets) {
       details.push({ reps: init.reps || 10, weight: init.weight || '', type: 'N', done: false });
     }
     init.setDetails = details.slice(0, numSets);
+    init.weightHistory = Array.isArray(init.weightHistory) ? [...init.weightHistory] : [];
     return init;
   });
 
@@ -664,6 +946,28 @@ function ExerciseEditModal({ exercise, catHex, onSave, onClose, prefs }) {
     updateSetDetail(idx, 'type', next);
   };
 
+  const addManualHistory = () => {
+    const w = parseFirstWeight(manualW || d.weight);
+    const r = parseInt(manualR || d.reps) || 10;
+    if (w <= 0) return;
+    haptic(14);
+    const entry = { id: uid(), date: todayKey, weight: w, rawWeight: String(manualW || d.weight), reps: r, est1RM: calc1RM(w, r) };
+    setD(p => {
+      const next = [...(p.weightHistory || []).filter(x => x.date !== todayKey), entry].sort((a,b) => a.date.localeCompare(b.date));
+      return { ...p, weight: String(manualW || p.weight), weightHistory: next };
+    });
+    setManualW('');
+    setManualR('');
+  };
+
+  const deleteHistoryEntry = (idxToRemove) => {
+    haptic(10);
+    setD(p => ({
+      ...p,
+      weightHistory: (p.weightHistory || []).filter((_, i) => i !== idxToRemove)
+    }));
+  };
+
   const typeLabels = {
     N: { txt: 'רגיל', col: 'bg-white/10 text-gray-300' },
     W: { txt: 'חימום', col: 'bg-amber-500/20 text-amber-400' },
@@ -672,12 +976,29 @@ function ExerciseEditModal({ exercise, catHex, onSave, onClose, prefs }) {
   };
 
   const est1RM = calc1RM(d.weight, d.reps);
+  const histArr = d.weightHistory || [];
+  const prWeight = histArr.length > 0 ? Math.max(...histArr.map(h => parseFirstWeight(h.weight))) : parseFirstWeight(d.weight);
+  const firstW = histArr.length > 0 ? parseFirstWeight(histArr[0].weight) : null;
+  const lastW = histArr.length > 0 ? parseFirstWeight(histArr[histArr.length - 1].weight) : null;
+  const diffW = (firstW !== null && lastW !== null && histArr.length > 1) ? +(lastW - firstW).toFixed(1) : null;
   
   return (
     <SheetModal
       title={d.name || 'עריכת תרגיל'}
-      subtitle="עריכת תרגיל ומעקב סטים"
+      subtitle="פרטי תרגיל והתקדמות"
       onClose={onClose}
+      headerExtra={
+        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-black/45 border border-white/10">
+          <button type="button" onClick={() => { haptic(8); setActiveTab('edit'); }}
+            className={`py-2 rounded-xl text-xs font-black transition-all btn-press flex items-center justify-center gap-1.5 ${activeTab === 'edit' ? 'bg-white/15 text-white shadow-sm' : 'text-gray-400'}`}>
+            <Ic n="edit" size={14}/> <span>עריכה וסטים</span>
+          </button>
+          <button type="button" onClick={() => { haptic(8); setActiveTab('history'); }}
+            className={`py-2 rounded-xl text-xs font-black transition-all btn-press flex items-center justify-center gap-1.5 ${activeTab === 'history' ? 'bg-white/15 text-white shadow-sm' : 'text-gray-400'}`}>
+            <Ic n="trend" size={14}/> <span>גרף והיסטוריה {histArr.length > 0 ? `(${histArr.length})` : ''}</span>
+          </button>
+        </div>
+      }
       footer={
         <div className="flex gap-2.5">
           <button type="button" onClick={() => onSave(d)} className="flex-[2] p-3.5 rounded-2xl font-black text-white text-base btn-press shadow-lg" style={{background: catHex || 'var(--primary)'}}>
@@ -689,103 +1010,185 @@ function ExerciseEditModal({ exercise, catHex, onSave, onClose, prefs }) {
         </div>
       }
     >
-      <div className="space-y-4">
-        {est1RM > 0 && (
-          <div className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-xs font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">
-            <span className="flex items-center gap-1.5"><Ic n="trophy" size={14}/> משקל מקסימלי משוער (1RM):</span>
-            <span className="font-black text-sm">{est1RM} ק"ג</span>
+      {activeTab === 'edit' ? (
+        <div className="space-y-4">
+          {est1RM > 0 && (
+            <div className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-xs font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">
+              <span className="flex items-center gap-1.5"><Ic n="trophy" size={14}/> משקל מקסימלי משוער (1RM):</span>
+              <span className="font-black text-sm">{est1RM} ק"ג</span>
+            </div>
+          )}
+
+          <div>
+            <label className="text-xs font-bold mb-1.5 block text-gray-400">שם התרגיל</label>
+            <input className="w-full p-3.5 rounded-2xl styled-input font-bold text-right"
+              value={d.name} onChange={e => setD(p => ({ ...p, name: e.target.value }))} />
           </div>
-        )}
 
-        <div>
-          <label className="text-xs font-bold mb-1.5 block text-gray-400">שם התרגיל</label>
-          <input className="w-full p-3.5 rounded-2xl styled-input font-bold text-right"
-            value={d.name} onChange={e => setD(p => ({ ...p, name: e.target.value }))} />
-        </div>
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="p-2.5 rounded-2xl bg-black/30 border border-white/5">
+              <label className="text-[11px] font-bold mb-1.5 block text-center text-gray-400">סטים</label>
+              <input type="number" className="w-full p-2 rounded-xl styled-input text-center font-black text-lg"
+                value={d.sets} onChange={e => handleSetsCountChange(e.target.value)} />
+              <div className="flex gap-1 mt-1.5">
+                <button type="button" onClick={() => { haptic(8); handleSetsCountChange((parseInt(d.sets)||0) + 1); }} className="flex-1 py-1.5 rounded-lg bg-white/10 text-white font-black text-xs btn-press">+</button>
+                <button type="button" onClick={() => { haptic(8); handleSetsCountChange((parseInt(d.sets)||0) - 1); }} className="flex-1 py-1.5 rounded-lg bg-white/5 text-gray-400 font-black text-xs btn-press">-</button>
+              </div>
+            </div>
 
-        <div className="grid grid-cols-3 gap-2.5">
-          <div className="p-2.5 rounded-2xl bg-black/30 border border-white/5">
-            <label className="text-[11px] font-bold mb-1.5 block text-center text-gray-400">סטים</label>
-            <input type="number" className="w-full p-2 rounded-xl styled-input text-center font-black text-lg"
-              value={d.sets} onChange={e => handleSetsCountChange(e.target.value)} />
-            <div className="flex gap-1 mt-1.5">
-              <button type="button" onClick={() => { haptic(8); handleSetsCountChange((parseInt(d.sets)||0) + 1); }} className="flex-1 py-1.5 rounded-lg bg-white/10 text-white font-black text-xs btn-press">+</button>
-              <button type="button" onClick={() => { haptic(8); handleSetsCountChange((parseInt(d.sets)||0) - 1); }} className="flex-1 py-1.5 rounded-lg bg-white/5 text-gray-400 font-black text-xs btn-press">-</button>
+            <div className="p-2.5 rounded-2xl bg-black/30 border border-white/5">
+              <label className="text-[11px] font-bold mb-1.5 block text-center text-gray-400">חזרות יעד</label>
+              <input type="number" className="w-full p-2 rounded-xl styled-input text-center font-black text-lg"
+                value={d.reps} onChange={e => setD(p => ({ ...p, reps: e.target.value }))} />
+              <div className="flex gap-1 mt-1.5">
+                <button type="button" onClick={() => { haptic(8); setD(p => ({ ...p, reps: (parseInt(p.reps)||0) + 1 })); }} className="flex-1 py-1.5 rounded-lg bg-white/10 text-white font-black text-xs btn-press">+</button>
+                <button type="button" onClick={() => { haptic(8); setD(p => ({ ...p, reps: Math.max(1, (parseInt(p.reps)||0) - 1) })); }} className="flex-1 py-1.5 rounded-lg bg-white/5 text-gray-400 font-black text-xs btn-press">-</button>
+              </div>
+            </div>
+
+            <div className="p-2.5 rounded-2xl bg-black/30 border border-white/5">
+              <label className="text-[11px] font-bold mb-1.5 block text-center text-gray-400">משקל ק"ג</label>
+              <input type="text" className="w-full p-2 rounded-xl styled-input text-center font-black text-lg"
+                style={{ color: catHex || 'var(--primary)' }}
+                value={d.weight} onChange={e => setD(p => ({ ...p, weight: e.target.value }))} />
+              <div className="flex gap-1 mt-1.5">
+                <button type="button" onClick={() => adjustWeight(2.5)} className="flex-1 py-1.5 rounded-lg bg-white/10 text-white font-black text-[10px] btn-press">+2.5</button>
+                <button type="button" onClick={() => adjustWeight(-2.5)} className="flex-1 py-1.5 rounded-lg bg-white/5 text-gray-400 font-black text-[10px] btn-press">-2.5</button>
+              </div>
             </div>
           </div>
 
-          <div className="p-2.5 rounded-2xl bg-black/30 border border-white/5">
-            <label className="text-[11px] font-bold mb-1.5 block text-center text-gray-400">חזרות יעד</label>
-            <input type="number" className="w-full p-2 rounded-xl styled-input text-center font-black text-lg"
-              value={d.reps} onChange={e => setD(p => ({ ...p, reps: e.target.value }))} />
-            <div className="flex gap-1 mt-1.5">
-              <button type="button" onClick={() => { haptic(8); setD(p => ({ ...p, reps: (parseInt(p.reps)||0) + 1 })); }} className="flex-1 py-1.5 rounded-lg bg-white/10 text-white font-black text-xs btn-press">+</button>
-              <button type="button" onClick={() => { haptic(8); setD(p => ({ ...p, reps: Math.max(1, (parseInt(p.reps)||0) - 1) })); }} className="flex-1 py-1.5 rounded-lg bg-white/5 text-gray-400 font-black text-xs btn-press">-</button>
-            </div>
+          <div>
+            <label className="text-xs font-bold mb-1.5 block text-gray-400">הערות / דגשים (גובה מושב, אחיזה וכו')</label>
+            <textarea className="w-full p-3 rounded-2xl styled-input text-right text-sm min-h-[54px]"
+              placeholder="למשל: מושב שלב 4, להקפיד על ירידה איטית..." value={d.notes || ''} onChange={e => setD(p => ({ ...p, notes: e.target.value }))} />
           </div>
 
-          <div className="p-2.5 rounded-2xl bg-black/30 border border-white/5">
-            <label className="text-[11px] font-bold mb-1.5 block text-center text-gray-400">משקל ק"ג</label>
-            <input type="text" className="w-full p-2 rounded-xl styled-input text-center font-black text-lg"
-              style={{ color: catHex || 'var(--primary)' }}
-              value={d.weight} onChange={e => setD(p => ({ ...p, weight: e.target.value }))} />
-            <div className="flex gap-1 mt-1.5">
-              <button type="button" onClick={() => adjustWeight(2.5)} className="flex-1 py-1.5 rounded-lg bg-white/10 text-white font-black text-[10px] btn-press">+2.5</button>
-              <button type="button" onClick={() => adjustWeight(-2.5)} className="flex-1 py-1.5 rounded-lg bg-white/5 text-gray-400 font-black text-[10px] btn-press">-2.5</button>
-            </div>
-          </div>
-        </div>
-
-        <div>
-          <label className="text-xs font-bold mb-1.5 block text-gray-400">הערות / דגשים (גובה מושב, אחיזה וכו')</label>
-          <textarea className="w-full p-3 rounded-2xl styled-input text-right text-sm min-h-[54px]"
-            placeholder="למשל: מושב שלב 4, להקפיד על ירידה איטית..." value={d.notes || ''} onChange={e => setD(p => ({ ...p, notes: e.target.value }))} />
-        </div>
-
-        {prefs.setTable && d.setDetails && d.setDetails.length > 0 && (
-          <div className="p-3.5 rounded-2xl bg-black/40 border border-white/10">
-            <div className="flex justify-between items-center mb-2.5">
-              <span className="text-xs font-black text-white">טבלת סטים באימון</span>
-              <span className="text-[10px] text-gray-400">לחץ על התגית להחלפת סוג סט</span>
-            </div>
-            <div className="space-y-2">
-              {d.setDetails.map((setInfo, idx) => {
-                const tInfo = typeLabels[setInfo.type || 'N'] || typeLabels.N;
-                return (
-                  <div key={idx} className={`flex items-center gap-2 p-1.5 rounded-xl border transition-all ${setInfo.done ? 'bg-emerald-950/35 border-emerald-500/35' : 'bg-white/[0.02] border-white/5'}`}>
-                    <span className="w-6 text-xs font-black text-gray-400 text-center">#{idx + 1}</span>
-                    <button type="button" onClick={() => cycleSetType(idx)} className={`px-2 py-1.5 rounded-lg text-[10px] font-black btn-press ${tInfo.col}`}>
-                      {tInfo.txt}
-                    </button>
-                    <div className="flex-1 flex items-center gap-1">
-                      <input type="text" placeholder={d.weight || 'משקל'} className="w-full p-2 rounded-lg styled-input text-center font-bold text-xs"
-                             value={setInfo.weight !== undefined ? setInfo.weight : d.weight} onChange={(e) => updateSetDetail(idx, 'weight', e.target.value)} />
-                      <span className="text-[10px] text-gray-500">ק"ג</span>
+          {prefs.setTable && d.setDetails && d.setDetails.length > 0 && (
+            <div className="p-3.5 rounded-2xl bg-black/40 border border-white/10">
+              <div className="flex justify-between items-center mb-2.5">
+                <span className="text-xs font-black text-white">טבלת סטים באימון</span>
+                <span className="text-[10px] text-gray-400">לחץ על התגית להחלפת סוג סט</span>
+              </div>
+              <div className="space-y-2">
+                {d.setDetails.map((setInfo, idx) => {
+                  const tInfo = typeLabels[setInfo.type || 'N'] || typeLabels.N;
+                  return (
+                    <div key={idx} className={`flex items-center gap-2 p-1.5 rounded-xl border transition-all ${setInfo.done ? 'bg-emerald-950/35 border-emerald-500/35' : 'bg-white/[0.02] border-white/5'}`}>
+                      <span className="w-6 text-xs font-black text-gray-400 text-center">#{idx + 1}</span>
+                      <button type="button" onClick={() => cycleSetType(idx)} className={`px-2 py-1.5 rounded-lg text-[10px] font-black btn-press ${tInfo.col}`}>
+                        {tInfo.txt}
+                      </button>
+                      <div className="flex-1 flex items-center gap-1">
+                        <input type="text" placeholder={d.weight || 'משקל'} className="w-full p-2 rounded-lg styled-input text-center font-bold text-xs"
+                               value={setInfo.weight !== undefined ? setInfo.weight : d.weight} onChange={(e) => updateSetDetail(idx, 'weight', e.target.value)} />
+                        <span className="text-[10px] text-gray-500">ק"ג</span>
+                      </div>
+                      <div className="flex-1 flex items-center gap-1">
+                        <input type="number" placeholder={d.reps || 'חזרות'} className="w-full p-2 rounded-lg styled-input text-center font-bold text-xs"
+                               value={setInfo.reps} onChange={(e) => updateSetDetail(idx, 'reps', e.target.value)} />
+                        <span className="text-[10px] text-gray-500">חז'</span>
+                      </div>
+                      <button type="button" onClick={() => { haptic(14); updateSetDetail(idx, 'done', !setInfo.done); }}
+                              className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all btn-press ${setInfo.done ? 'bg-emerald-500 text-white shadow-[0_0_12px_rgba(16,185,129,0.5)]' : 'bg-white/10 text-gray-400'}`}>
+                        <Ic n="check" size={16} />
+                      </button>
                     </div>
-                    <div className="flex-1 flex items-center gap-1">
-                      <input type="number" placeholder={d.reps || 'חזרות'} className="w-full p-2 rounded-lg styled-input text-center font-bold text-xs"
-                             value={setInfo.reps} onChange={(e) => updateSetDetail(idx, 'reps', e.target.value)} />
-                      <span className="text-[10px] text-gray-500">חז'</span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {/* KPI Mini Strip */}
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="p-3 rounded-2xl bg-black/35 border border-white/5">
+              <span className="block text-[10px] text-gray-400 font-bold">שיא אישי (PR)</span>
+              <span className="text-base font-black text-amber-400">{prWeight > 0 ? `${prWeight} ק"ג` : '—'}</span>
+            </div>
+            <div className="p-3 rounded-2xl bg-black/35 border border-white/5">
+              <span className="block text-[10px] text-gray-400 font-bold">משקל נוכחי</span>
+              <span className="text-base font-black text-white">{parseFirstWeight(d.weight) > 0 ? `${parseFirstWeight(d.weight)} ק"ג` : '—'}</span>
+            </div>
+            <div className="p-3 rounded-2xl bg-black/35 border border-white/5">
+              <span className="block text-[10px] text-gray-400 font-bold">התקדמות</span>
+              <span className={`text-base font-black ${diffW > 0 ? 'text-emerald-400' : diffW < 0 ? 'text-rose-400' : 'text-gray-400'}`}>
+                {diffW !== null ? `${diffW > 0 ? '+' : ''}${diffW} ק"ג` : '—'}
+              </span>
+            </div>
+          </div>
+
+          {/* Metric Toggle for Graph */}
+          <div className="flex justify-between items-center px-1">
+            <span className="text-xs font-black text-white">גרף התקדמות בתרגיל</span>
+            <div className="flex gap-1 p-0.5 rounded-xl bg-black/40 border border-white/10">
+              <button type="button" onClick={() => setChartMetric('weight')}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-black btn-press ${chartMetric === 'weight' ? 'bg-white/15 text-white' : 'text-gray-400'}`}>
+                משקל ק"ג
+              </button>
+              <button type="button" onClick={() => setChartMetric('1rm')}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-black btn-press ${chartMetric === '1rm' ? 'bg-white/15 text-white' : 'text-gray-400'}`}>
+                1RM משוער
+              </button>
+            </div>
+          </div>
+
+          <ExerciseProgressChart history={histArr} metric={chartMetric} color={catHex || '#3b82f6'} />
+
+          {/* Quick Add Entry */}
+          <div className="p-3 rounded-2xl bg-black/30 border border-white/8">
+            <label className="text-[11px] font-bold text-gray-400 block mb-2">תיעוד משקל ידני להיום</label>
+            <div className="flex gap-2">
+              <input type="number" step="0.5" placeholder={`משקל (${d.weight})`} value={manualW} onChange={e => setManualW(e.target.value)}
+                className="flex-1 p-2.5 rounded-xl styled-input text-center text-xs font-bold" />
+              <input type="number" placeholder={`חז' (${d.reps})`} value={manualR} onChange={e => setManualR(e.target.value)}
+                className="w-20 p-2.5 rounded-xl styled-input text-center text-xs font-bold" />
+              <button type="button" onClick={addManualHistory} className="px-4 rounded-xl font-black text-white text-xs btn-press" style={{background: catHex || 'var(--primary)'}}>
+                תעד
+              </button>
+            </div>
+          </div>
+
+          {/* History Log List */}
+          <div>
+            <div className="flex justify-between items-center mb-2 px-1">
+              <span className="text-xs font-black text-white">יומן משקלים לתרגיל</span>
+              <span className="text-[10px] text-gray-500 font-bold">{histArr.length} רשומות</span>
+            </div>
+            {histArr.length > 0 ? (
+              <div className="space-y-1.5 max-h-44 overflow-y-auto no-scroll">
+                {histArr.map((item, origIdx) => ({ item, origIdx })).reverse().map(({ item, origIdx }) => (
+                  <div key={item.id || `${item.date}_${origIdx}`} className="flex items-center justify-between p-2.5 rounded-xl bg-black/30 border border-white/5 text-xs">
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-[11px] font-bold text-gray-400 bg-white/5 px-2 py-0.5 rounded-lg">{formatShortHebDate(item.date)}</span>
+                      <span className="font-black text-white">{item.rawWeight || item.weight} ק"ג</span>
+                      {item.reps > 0 && <span className="text-[11px] text-gray-400">× {item.reps} חז'</span>}
                     </div>
-                    <button type="button" onClick={() => { haptic(14); updateSetDetail(idx, 'done', !setInfo.done); }}
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all btn-press ${setInfo.done ? 'bg-emerald-500 text-white shadow-[0_0_12px_rgba(16,185,129,0.5)]' : 'bg-white/10 text-gray-400'}`}>
-                      <Ic n="check" size={16} />
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {item.est1RM > 0 && <span className="text-[10px] font-bold text-amber-400/90">1RM {item.est1RM}</span>}
+                      <button type="button" onClick={() => deleteHistoryEntry(origIdx)} className="p-1.5 rounded-lg bg-rose-500/10 text-rose-400 btn-press">
+                        <Ic n="trash" size={13}/>
+                      </button>
+                    </div>
                   </div>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-gray-500 text-center py-3">כאשר תשמור שינוי במשקל התרגיל, הוא יישמר אוטומטית כאן.</p>
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </SheetModal>
   );
 }
 
-/* ── DAY INFO MODAL ── */
+/* ── DAY INFO MODAL (EXACT LOCAL DATE — ZERO OFF-BY-ONE) ── */
 function DayInfoModal({ dateInfo, onClose, history, categories, schedule, onUpdateStatus }) {
   const dateObj = dateInfo.date;
-  const dateStr = getLocalDateKey(dateObj);
+  const dateStr = dateInfo.dateStr || getLocalDateKey(dateObj);
   const record = history[dateStr];
   const plannedId = schedule[dateObj.getDay()];
   const [selId, setSelId] = useState(record?.type || plannedId || categories[0]?.id || '');
@@ -820,35 +1223,6 @@ function DayInfoModal({ dateInfo, onClose, history, categories, schedule, onUpda
             נקה סימון מיום זה
           </button>
         )}
-      </div>
-    </SheetModal>
-  );
-}
-
-/* ── WEEKLY SCHEDULE QUICK EDITOR MODAL ── */
-function WeeklyScheduleSheet({ sched, setSched, cats, onClose }) {
-  return (
-    <SheetModal title="שיבוץ ימי אימון קבוע" subtitle="בחר איזה אימון שייך לכל יום" onClose={onClose}>
-      <div className="space-y-2.5">
-        {[0, 1, 2, 3, 4, 5, 6].map(di => {
-          const pid = sched[di];
-          const c = cats.find(x => x.id === pid);
-          return (
-            <div key={di} className="flex items-center gap-3 p-3 rounded-2xl bg-black/30 border border-white/5">
-              <div className="w-9 h-9 rounded-xl flex items-center justify-center text-xs font-black flex-shrink-0"
-                   style={{ background: c ? `${c.hex}28` : 'rgba(255,255,255,0.06)', color: c ? c.hex : '#94a3b8' }}>
-                {DAY_LET[di]}
-              </div>
-              <span className="text-xs font-black w-12 text-gray-200 flex-shrink-0">{DAY_NAMES[di]}</span>
-              <select className="flex-1 p-2.5 rounded-xl text-xs font-bold styled-input" dir="rtl"
-                value={pid || ''}
-                onChange={e => { haptic(10); setSched(prev => ({ ...prev, [di]: e.target.value || null })); }}>
-                <option value="" className="text-black">☕ יום מנוחה</option>
-                {cats.map(cat => <option key={cat.id} value={cat.id} className="text-black">{cat.name}</option>)}
-              </select>
-            </div>
-          );
-        })}
       </div>
     </SheetModal>
   );
@@ -1005,8 +1379,16 @@ function App() {
     toastTimerRef.current = setTimeout(() => setToast(null), actionLabel ? 4200 : 2600);
   }, []);
 
-  // Seamless Migration from all previous versions (v34 -> v16)
-  const getInitial = (key, def) => S.get(`wk_${VER}_${key}`, S.get(`wk_v32_${key}`, S.get(`wk_v31_${key}`, S.get(`wk_v30_${key}`, S.get(`wk_v29_${key}`, S.get(`wk_v28_${key}`, S.get(`wk_v16_${key}`, def)))))));
+  // Seamless Migration from all previous versions (v35 -> v16)
+  const getInitial = (key, def) =>
+    S.get(`wk_${VER}_${key}`,
+      S.get(`wk_v34_${key}`,
+        S.get(`wk_v32_${key}`,
+          S.get(`wk_v31_${key}`,
+            S.get(`wk_v30_${key}`,
+              S.get(`wk_v29_${key}`,
+                S.get(`wk_v28_${key}`,
+                  S.get(`wk_v16_${key}`, def))))))));
   
   const [cats, setCats] = useState(() => {
     const c = getInitial('cats', null) || S.get('workout_v16_data', DEF_CATS);
@@ -1026,11 +1408,11 @@ function App() {
   const [manage, setManage] = useState(false);
   const [draftCats, setDraftCats] = useState(null);
   const [editEx, setEditEx] = useState(null);
-  const [editCatModal, setEditCatModal] = useState(null);
+  const [editCatModal, setEditCatModal] = useState(null); // { data, index, direct, isNew }
   const [copiedEx, setCopiedEx] = useState(null);
-  const [settingsSheet, setSettingsSheet] = useState(null); // 'appearance' | 'schedule' | 'features' | 'system' | null
+  const [settingsSheet, setSettingsSheet] = useState(null); // 'programs' | 'schedule' | 'appearance' | 'features' | 'system' | null
 
-  const [calDate, setCalDate] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  const [calDate, setCalDate] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1, 12, 0, 0));
   const [selDate, setSelDate] = useState(null);
   const fileRef = useRef(null);
   const scrollPositions = useRef({});
@@ -1052,13 +1434,13 @@ function App() {
   }, [theme, prefs.cardStyle]);
 
   // Persist to current & previous keys for safety
-  useEffect(() => { S.set(`wk_${VER}_cats`, cats); S.set(`wk_v32_cats`, cats); }, [cats]);
-  useEffect(() => { S.set(`wk_${VER}_hist`, hist); S.set(`wk_v32_hist`, hist); }, [hist]);
-  useEffect(() => { S.set(`wk_${VER}_sched`, sched); S.set(`wk_v32_sched`, sched); }, [sched]);
-  useEffect(() => { S.set(`wk_${VER}_theme`, theme); S.set(`wk_v32_theme`, theme); }, [theme]);
-  useEffect(() => { S.set(`wk_${VER}_prefs`, prefs); S.set(`wk_v32_prefs`, prefs); }, [prefs]);
-  useEffect(() => { S.set(`wk_${VER}_bodyLogs`, bodyLogs); }, [bodyLogs]);
-  useEffect(() => { S.set(`wk_${VER}_habits`, habits); }, [habits]);
+  useEffect(() => { S.set(`wk_${VER}_cats`, cats); S.set(`wk_v34_cats`, cats); }, [cats]);
+  useEffect(() => { S.set(`wk_${VER}_hist`, hist); S.set(`wk_v34_hist`, hist); }, [hist]);
+  useEffect(() => { S.set(`wk_${VER}_sched`, sched); S.set(`wk_v34_sched`, sched); }, [sched]);
+  useEffect(() => { S.set(`wk_${VER}_theme`, theme); S.set(`wk_v34_theme`, theme); }, [theme]);
+  useEffect(() => { S.set(`wk_${VER}_prefs`, prefs); S.set(`wk_v34_prefs`, prefs); }, [prefs]);
+  useEffect(() => { S.set(`wk_${VER}_bodyLogs`, bodyLogs); S.set(`wk_v34_bodyLogs`, bodyLogs); }, [bodyLogs]);
+  useEffect(() => { S.set(`wk_${VER}_habits`, habits); S.set(`wk_v34_habits`, habits); }, [habits]);
 
   // ── AUTO-RESET ENGINE: DAILY AT 00:00 (HABITS) & WEEKLY EVERY SUNDAY 00:00 (SETS) ──
   const checkMidnightAndWeeklyReset = useCallback(() => {
@@ -1072,7 +1454,6 @@ function App() {
     if (!savedSundayKey) {
       S.set('wk_last_sunday_reset', currentSundayKey);
     } else if (savedSundayKey !== currentSundayKey) {
-      // Crossed into a new Sunday! Reset all set checkmarks automatically
       setCats(prevCats => prevCats.map(cat => ({
         ...cat,
         exercises: (cat.exercises || []).map(ex => ({
@@ -1098,7 +1479,6 @@ function App() {
     };
   }, [checkMidnightAndWeeklyReset]);
 
-  // Network listeners
   useEffect(() => {
     const onOnline = () => setIsOffline(false);
     const onOffline = () => setIsOffline(true);
@@ -1110,11 +1490,7 @@ function App() {
     };
   }, []);
 
-  const todayDateObj = useMemo(() => {
-    const [y, m, d] = todayKey.split('-').map(Number);
-    return new Date(y, m - 1, d);
-  }, [todayKey]);
-
+  const todayDateObj = useMemo(() => parseLocalDateKey(todayKey), [todayKey]);
   const dayName = todayDateObj.toLocaleDateString('he-IL', { weekday: 'long' });
   const planned = useMemo(() => cats.find(c => c.id === sched[todayDateObj.getDay()]), [cats, sched, todayDateObj]);
   const stats = useMemo(() => calcStats(hist, todayKey), [hist, todayKey]);
@@ -1124,12 +1500,36 @@ function App() {
   const saveManage = () => { haptic(18); setCats(draftCats); setManage(false); setDraftCats(null); showToast('השינויים נשמרו בהצלחה ✓'); };
   const cancelManage = () => { haptic(10); setManage(false); setDraftCats(null); };
 
-  const addCat = () => {
-    const newCat = { id: uid(), name: 'תוכנית חדשה', hex: '#8b5cf6', icon: 'dumbbell', exercises: [] };
-    setDraftCats([...draftCats, newCat]);
-    setEditCatModal({ index: draftCats.length, data: newCat, direct: false });
+  const openAddNewCategory = (direct = false) => {
+    const newCat = { id: uid(), name: '', hex: COLOR_PALETTE[(dispCats.length) % COLOR_PALETTE.length], icon: 'dumbbell', exercises: [] };
+    setEditCatModal({ data: newCat, index: -1, direct, isNew: true });
   };
-  const delCat = (i) => {
+
+  const delCatDirect = (i) => {
+    if (confirm(`למחוק את התוכנית "${cats[i].name}"?`)) {
+      const removedId = cats[i].id;
+      setCats(prev => prev.filter((_, idx) => idx !== i));
+      if (workout === removedId) setWorkout(null);
+      setSched(prev => {
+        const next = { ...prev };
+        Object.keys(next).forEach(k => { if (next[k] === removedId) next[k] = null; });
+        return next;
+      });
+      showToast('התוכנית נמחקה');
+    }
+  };
+
+  const moveCatDirect = (i, dir) => {
+    haptic(8);
+    setCats(prev => {
+      const a = [...prev], j = i + dir;
+      if (j < 0 || j >= a.length) return prev;
+      [a[i], a[j]] = [a[j], a[i]];
+      return a;
+    });
+  };
+
+  const delCatDraft = (i) => {
     if (confirm(`למחוק את התוכנית "${draftCats[i].name}"?`)) {
       const removedId = draftCats[i].id;
       const a = [...draftCats]; a.splice(i, 1); setDraftCats(a);
@@ -1140,7 +1540,8 @@ function App() {
       });
     }
   };
-  const moveCat = (i, dir) => {
+
+  const moveCatDraft = (i, dir) => {
     haptic(8);
     const a = [...draftCats], j = i + dir;
     if (j < 0 || j >= a.length) return;
@@ -1149,13 +1550,20 @@ function App() {
 
   const handleSaveCategoryModal = (updCat, selectedDays) => {
     haptic(16);
-    if (editCatModal.direct) {
+    if (editCatModal.isNew) {
+      if (editCatModal.direct) {
+        setCats(prev => [...prev, updCat]);
+      } else {
+        setDraftCats(prev => [...prev, updCat]);
+      }
+    } else if (editCatModal.direct) {
       setCats(prev => prev.map(c => c.id === updCat.id ? updCat : c));
     } else {
       const a = [...draftCats];
       a[editCatModal.index] = updCat;
       setDraftCats(a);
     }
+
     setSched(prev => {
       const next = { ...prev };
       for (let i = 0; i < 7; i++) {
@@ -1164,13 +1572,15 @@ function App() {
       }
       return next;
     });
+
+    const msg = editCatModal.isNew ? `תוכנית "${updCat.name}" נוספה בהצלחה ✓` : `תוכנית "${updCat.name}" עודכנה ✓`;
     setEditCatModal(null);
-    showToast(`תוכנית "${updCat.name}" עודכנה ✓`);
+    showToast(msg);
   };
 
   const addEx = () => {
     const a = [...draftCats], ci = a.findIndex(c => c.id === workout);
-    const ex = { id: uid(), name: 'תרגיל חדש', sets: 3, reps: 10, weight: '20', notes: '', setDetails: [{reps:10, weight:'20', type:'N', done:false},{reps:10, weight:'20', type:'N', done:false},{reps:10, weight:'20', type:'N', done:false}] };
+    const ex = { id: uid(), name: 'תרגיל חדש', sets: 3, reps: 10, weight: '20', notes: '', setDetails: [{reps:10, weight:'20', type:'N', done:false},{reps:10, weight:'20', type:'N', done:false},{reps:10, weight:'20', type:'N', done:false}], weightHistory: [] };
     a[ci] = { ...a[ci], exercises: [...(a[ci].exercises || []), ex] }; setDraftCats(a); setEditEx(ex);
   };
   const delEx = (id) => {
@@ -1189,15 +1599,44 @@ function App() {
 
   const saveEx = (upd) => {
     haptic(14);
+    // Auto-record weight progression for this exercise cleanly (1 entry per day)
+    const numW = parseFirstWeight(upd.weight);
+    const numR = parseInt(upd.reps) || 0;
+    let nextHistory = Array.isArray(upd.weightHistory) ? [...upd.weightHistory] : [];
+
+    if (numW > 0) {
+      const origCat = (manage ? draftCats : cats).find(c => c.id === workout);
+      const origEx = origCat?.exercises?.find(e => e.id === upd.id);
+      const weightChanged = !origEx || String(origEx.weight) !== String(upd.weight);
+      const repsChanged = !origEx || String(origEx.reps) !== String(upd.reps);
+      const hasDoneSet = (upd.setDetails || []).some(sd => sd.done);
+      const hasTodayEntry = nextHistory.some(h => h.date === todayKey);
+
+      if (nextHistory.length === 0 || weightChanged || repsChanged || hasDoneSet || hasTodayEntry) {
+        const entry = {
+          id: uid(),
+          date: todayKey,
+          weight: numW,
+          rawWeight: String(upd.weight),
+          reps: numR,
+          est1RM: calc1RM(upd.weight, numR)
+        };
+        nextHistory = [...nextHistory.filter(h => h.date !== todayKey), entry]
+          .sort((a, b) => a.date.localeCompare(b.date));
+      }
+    }
+
+    const finalUpd = { ...upd, weightHistory: nextHistory };
+
     if (manage) {
       const a = [...draftCats], ci = a.findIndex(c => c.id === workout);
-      a[ci] = { ...a[ci], exercises: (a[ci].exercises || []).map(e => e.id === upd.id ? upd : e) }; setDraftCats(a);
+      a[ci] = { ...a[ci], exercises: (a[ci].exercises || []).map(e => e.id === finalUpd.id ? finalUpd : e) }; setDraftCats(a);
     } else {
       const a = [...cats], ci = a.findIndex(c => c.id === workout);
-      a[ci] = { ...a[ci], exercises: (a[ci].exercises || []).map(e => e.id === upd.id ? upd : e) }; setCats(a);
+      a[ci] = { ...a[ci], exercises: (a[ci].exercises || []).map(e => e.id === finalUpd.id ? finalUpd : e) }; setCats(a);
     }
     setEditEx(null);
-    showToast('התרגיל נשמר ✓');
+    showToast('התרגיל וההיסטוריה נשמרו ✓');
   };
 
   const toggleQuickSet = (exId, setIdx) => {
@@ -1218,6 +1657,26 @@ function App() {
     turnedOn = !details[setIdx].done;
     details[setIdx] = { ...details[setIdx], done: turnedOn };
     ex.setDetails = details;
+
+    // Also auto-log today's weight into exercise history when marking a set done
+    if (turnedOn) {
+      const numW = parseFirstWeight(ex.weight);
+      if (numW > 0) {
+        const curHist = Array.isArray(ex.weightHistory) ? [...ex.weightHistory] : [];
+        if (!curHist.some(h => h.date === todayKey)) {
+          const numR = parseInt(ex.reps) || 0;
+          ex.weightHistory = [...curHist, {
+            id: uid(),
+            date: todayKey,
+            weight: numW,
+            rawWeight: String(ex.weight),
+            reps: numR,
+            est1RM: calc1RM(ex.weight, numR)
+          }].sort((x, y) => x.date.localeCompare(y.date));
+        }
+      }
+    }
+
     exs[ei] = ex;
     a[ci] = { ...a[ci], exercises: exs };
     setCats(a);
@@ -1262,7 +1721,7 @@ function App() {
   const pasteExercise = () => {
     if (!copiedEx) return;
     haptic(14);
-    const newEx = { ...copiedEx, id: uid() };
+    const newEx = { ...JSON.parse(JSON.stringify(copiedEx)), id: uid() };
     const a = [...draftCats], ci = a.findIndex(c => c.id === workout);
     a[ci] = { ...a[ci], exercises: [...(a[ci].exercises || []), newEx] };
     setDraftCats(a);
@@ -1286,7 +1745,6 @@ function App() {
         ...prev,
         [todayKey]: { ...(prev[todayKey] || { water: 0, creatine: false, protein: false }), [field]: val }
       };
-      // Keep only last 30 days of habit history so localStorage stays super clean
       const keys = Object.keys(next).sort();
       if (keys.length > 30) {
         keys.slice(0, keys.length - 30).forEach(k => delete next[k]);
@@ -1341,11 +1799,11 @@ function App() {
     window.location.reload(true);
   };
 
-  /* ── WEEKLY STRIP & FULL CALENDAR ── */
+  /* ── WEEKLY STRIP & FULL CALENDAR (100% LOCAL DATE ACCURACY) ── */
   const renderWeeklyStrip = () => {
     if (!prefs.calendar) return null;
-    const currWeekStart = new Date(todayDateObj);
-    currWeekStart.setDate(todayDateObj.getDate() - todayDateObj.getDay());
+    const currWeekStart = new Date(todayDateObj.getFullYear(), todayDateObj.getMonth(), todayDateObj.getDate(), 12, 0, 0);
+    currWeekStart.setDate(currWeekStart.getDate() - currWeekStart.getDay());
     const weekDays = [...Array(7)].map((_, i) => {
       const d = new Date(currWeekStart);
       d.setDate(currWeekStart.getDate() + i);
@@ -1386,7 +1844,7 @@ function App() {
             }
 
             return (
-              <button key={ds} onClick={() => { haptic(8); setSelDate({ date: d }); }}
+              <button key={ds} onClick={() => { haptic(8); setSelDate({ date: d, dateStr: ds }); }}
                 className="py-2.5 rounded-2xl flex flex-col items-center justify-center gap-1 btn-press transition-all"
                 style={{ background: bg, border, color: col }}>
                 <span className="text-[10px] font-bold opacity-75">{DAY_LET[i]}</span>
@@ -1406,22 +1864,22 @@ function App() {
 
   const renderFullCalendar = () => {
     const dim = new Date(calDate.getFullYear(), calDate.getMonth() + 1, 0).getDate();
-    const firstDay = new Date(calDate.getFullYear(), calDate.getMonth(), 1).getDay();
+    const firstDay = new Date(calDate.getFullYear(), calDate.getMonth(), 1, 12, 0, 0).getDay();
     const mName = calDate.toLocaleDateString('he-IL', { month: 'long', year: 'numeric' });
     
     return (
       <div className="mt-4 pt-4 border-t border-white/10 fade-in" dir="rtl">
         <div className="flex justify-between items-center mb-4 px-1">
-          <button onClick={() => setCalDate(new Date(calDate.getFullYear(), calDate.getMonth() - 1, 1))} className="p-2.5 rounded-xl btn-press bg-white/10 text-gray-200"><Ic n="chevR" size={16}/></button>
+          <button onClick={() => setCalDate(new Date(calDate.getFullYear(), calDate.getMonth() - 1, 1, 12, 0, 0))} className="p-2.5 rounded-xl btn-press bg-white/10 text-gray-200"><Ic n="chevR" size={16}/></button>
           <span className="font-black text-sm text-white">{mName}</span>
-          <button onClick={() => setCalDate(new Date(calDate.getFullYear(), calDate.getMonth() + 1, 1))} className="p-2.5 rounded-xl btn-press bg-white/10 text-gray-200"><Ic n="chevL" size={16}/></button>
+          <button onClick={() => setCalDate(new Date(calDate.getFullYear(), calDate.getMonth() + 1, 1, 12, 0, 0))} className="p-2.5 rounded-xl btn-press bg-white/10 text-gray-200"><Ic n="chevL" size={16}/></button>
         </div>
         <div className="grid grid-cols-7 gap-1.5 text-center">
           {DAY_LET.map(d => <div key={d} className="text-[10px] font-bold pb-1 text-gray-500">{d}</div>)}
           {[...Array(firstDay)].map((_, i) => <div key={`e${i}`}/>)}
           {[...Array(dim)].map((_, i) => {
             const dn = i + 1;
-            const cd = new Date(calDate.getFullYear(), calDate.getMonth(), dn);
+            const cd = new Date(calDate.getFullYear(), calDate.getMonth(), dn, 12, 0, 0);
             const ds = getLocalDateKey(cd);
             const rec = hist[ds];
             const pl = cats.find(c => c.id === sched[cd.getDay()]);
@@ -1436,11 +1894,11 @@ function App() {
               }
             } else if (isToday) {
               border = '1.5px solid var(--primary)'; txtCol = 'var(--primary-2)'; bg = 'var(--primary-glow)';
-            } else if (cd > todayDateObj) {
+            } else if (ds > todayKey) {
               txtCol = 'rgba(255,255,255,0.25)';
             }
             return (
-              <div key={dn} onClick={() => { haptic(8); setSelDate({ date: cd }); }}
+              <div key={dn} onClick={() => { haptic(8); setSelDate({ date: cd, dateStr: ds }); }}
                 className="aspect-square flex flex-col items-center justify-center rounded-xl cursor-pointer btn-press text-xs font-bold"
                 style={{ backgroundColor: bg, border, color: txtCol }}>
                 {dn}
@@ -1487,7 +1945,7 @@ function App() {
 
         {renderWeeklyStrip()}
 
-        {/* Hero Today Card with Animated Progress Ring */}
+        {/* Hero Today Card */}
         <div className="bento-card-elevated p-5 relative overflow-hidden">
           <div className="absolute -top-12 -left-12 w-36 h-36 rounded-full blur-2xl pointer-events-none" style={{background: planned ? planned.hex : 'var(--primary)', opacity: 0.24}}/>
           <div className="flex justify-between items-center gap-3 relative z-10">
@@ -1540,10 +1998,10 @@ function App() {
                 return (
                   <div key={cat.id} className="flex items-center gap-2">
                     <div className="flex flex-col gap-1">
-                      <button onClick={() => moveCat(i, -1)} className="p-2 rounded-xl btn-press bg-white/10 text-gray-200"><Ic n="arrowUp" size={15}/></button>
-                      <button onClick={() => moveCat(i, 1)} className="p-2 rounded-xl btn-press bg-white/10 text-gray-200"><Ic n="arrowDown" size={15}/></button>
+                      <button onClick={() => moveCatDraft(i, -1)} className="p-2 rounded-xl btn-press bg-white/10 text-gray-200"><Ic n="arrowUp" size={15}/></button>
+                      <button onClick={() => moveCatDraft(i, 1)} className="p-2 rounded-xl btn-press bg-white/10 text-gray-200"><Ic n="arrowDown" size={15}/></button>
                     </div>
-                    <button onClick={() => setEditCatModal({ index: i, data: cat, direct: false })}
+                    <button onClick={() => setEditCatModal({ index: i, data: cat, direct: false, isNew: false })}
                       className="flex-1 flex items-center justify-between p-4 rounded-2xl btn-press border border-blue-500/40 bg-blue-500/10">
                       <div className="flex items-center gap-3 min-w-0">
                         <span className="p-2.5 rounded-xl bg-black/40 flex-shrink-0" style={{ color: cat.hex }}><Ic n={cat.icon} size={20}/></span>
@@ -1559,7 +2017,7 @@ function App() {
                     <button onClick={() => navigate('home', cat.id)} className="px-3 py-4 rounded-2xl btn-press bg-white/10 text-white border border-white/10 text-xs font-bold">
                       תרגילים
                     </button>
-                    <button onClick={() => delCat(i)} className="p-4 rounded-2xl btn-press bg-rose-500/15 text-rose-400 border border-rose-500/25"><Ic n="trash" size={18}/></button>
+                    <button onClick={() => delCatDraft(i)} className="p-4 rounded-2xl btn-press bg-rose-500/15 text-rose-400 border border-rose-500/25"><Ic n="trash" size={18}/></button>
                   </div>
                 );
               }
@@ -1597,7 +2055,7 @@ function App() {
           </div>
 
           {manage && (
-            <button onClick={addCat} className="w-full mt-3 p-4 rounded-2xl font-bold flex items-center justify-center gap-2 btn-press border-2 border-dashed border-white/20 text-gray-200">
+            <button onClick={() => openAddNewCategory(false)} className="w-full mt-3 p-4 rounded-2xl font-bold flex items-center justify-center gap-2 btn-press border-2 border-dashed border-white/20 text-gray-200">
               <Ic n="plus" size={20}/> הוסף תוכנית אימון חדשה
             </button>
           )}
@@ -1677,7 +2135,6 @@ function App() {
           </div>
         </div>
 
-        {/* Workout Header Banner with Quick Rename/Days Edit & Progress Ring */}
         <div className={`bento-card p-5 mb-4 relative overflow-hidden transition-all ${m.pct === 100 ? 'border-emerald-500/50' : ''}`}>
           <div className="absolute top-0 right-0 w-1.5 h-full" style={{backgroundColor: m.pct === 100 ? '#10b981' : cat.hex}}/>
           <div className="flex justify-between items-center gap-3">
@@ -1685,7 +2142,7 @@ function App() {
               <div className="flex items-center gap-2">
                 <h2 className="text-2xl sm:text-3xl font-black text-white truncate">{cat.name}</h2>
                 {!manage && (
-                  <button onClick={() => setEditCatModal({ index: cats.findIndex(c => c.id === cat.id), data: cat, direct: true })}
+                  <button onClick={() => setEditCatModal({ index: cats.findIndex(c => c.id === cat.id), data: cat, direct: true, isNew: false })}
                     className="p-1.5 rounded-xl bg-white/10 text-gray-300 btn-press flex-shrink-0" title="שנה שם, צבע או ימי אימון">
                     <Ic n="edit" size={14}/>
                   </button>
@@ -1696,7 +2153,7 @@ function App() {
               </p>
               {assignedDays.length > 0 && (
                 <p className="text-[11px] text-gray-500 mt-0.5 font-medium">
-                  ימי אימון: {assignedDays.join(', ')} • מתאפס אוטומטית ביום א'
+                  ימי אימון: {assignedDays.join(', ')} • מתאפס אוטומטית ביום א׳
                 </p>
               )}
             </div>
@@ -1704,7 +2161,6 @@ function App() {
           </div>
         </div>
 
-        {/* Exercises List */}
         <div className="space-y-3.5">
           {(cat.exercises || []).map((ex, idx) => {
             const numSets = parseInt(ex.sets) || 0;
@@ -1715,6 +2171,7 @@ function App() {
             }
             const visibleDetails = details.slice(0, numSets);
             const allSetsDone = numSets > 0 && visibleDetails.every(s => s.done);
+            const histCount = (ex.weightHistory || []).length;
 
             return (
               <div key={ex.id} className="flex gap-2 items-stretch">
@@ -1747,11 +2204,18 @@ function App() {
                           <button onClick={(e) => { e.stopPropagation(); delEx(ex.id); }} className="p-2.5 rounded-xl btn-press bg-rose-500/15 text-rose-400 border border-rose-500/25"><Ic n="trash" size={16}/></button>
                         </div>
                       ) : (
-                        est1RM > 0 && (
-                          <span className="text-[10px] font-bold px-2 py-1 rounded-xl bg-white/5 text-gray-400 whitespace-nowrap">
-                            1RM ~{est1RM}
-                          </span>
-                        )
+                        <div className="flex items-center gap-1.5 flex-shrink-0">
+                          {histCount > 0 && (
+                            <span className="p-1.5 rounded-xl bg-white/5 text-gray-400" title="קיימת היסטוריית משקלים">
+                              <Ic n="trend" size={13}/>
+                            </span>
+                          )}
+                          {est1RM > 0 && (
+                            <span className="text-[10px] font-bold px-2 py-1 rounded-xl bg-white/5 text-gray-400 whitespace-nowrap">
+                              1RM ~{est1RM}
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
 
@@ -1805,7 +2269,6 @@ function App() {
           )}
         </div>
 
-        {/* Workout Summary Card */}
         {!manage && (
           <div className="mt-6 p-5 bento-card-elevated border-t-4" style={{borderTopColor: m.pct === 100 ? '#10b981' : cat.hex}}>
             <div className="flex items-center justify-between mb-3">
@@ -1952,7 +2415,7 @@ function App() {
               <div className="space-y-2 max-h-40 overflow-y-auto no-scroll">
                 {bodyLogs.slice().reverse().slice(0, 8).map((item) => (
                   <div key={item.date} className="flex justify-between items-center p-2.5 rounded-xl bg-black/30 border border-white/5 text-xs">
-                    <span className="text-gray-400 font-bold">{item.date}</span>
+                    <span className="text-gray-400 font-bold">{formatShortHebDate(item.date)}</span>
                     <span className="font-black text-white text-sm">{item.weight} ק"ג</span>
                   </div>
                 ))}
@@ -1966,7 +2429,7 @@ function App() {
     );
   };
 
-  /* ── CLEAN GROUPED SETTINGS PAGE (NATIVE MENU) ── */
+  /* ── CLEAN, UNIFIED SETTINGS PAGE ── */
   const renderSettings = () => {
     const curThemeObj = THEME_LIST.find(t => t.id === theme) || THEME_LIST[0];
     const curStyleObj = CARD_STYLES.find(s => s.id === (prefs.cardStyle || 'bubble')) || CARD_STYLES[0];
@@ -1975,11 +2438,11 @@ function App() {
 
     const menuItems = [
       {
-        id: 'schedule',
+        id: 'programs',
         icon: 'calendar',
         color: '#3b82f6',
-        title: 'ימי אימון ותוכניות',
-        sub: `${activeDaysCount} ימי אימון משובצים • עריכה קלה`
+        title: 'תוכניות וימי אימון',
+        sub: `${cats.length} תוכניות • ${activeDaysCount} ימי אימון משובצים • הוספה ועריכה`
       },
       {
         id: 'appearance',
@@ -2000,7 +2463,7 @@ function App() {
         icon: 'shieldCheck',
         color: '#f59e0b',
         title: 'גיבוי, אופליין ועדכון',
-        sub: 'ייצוא/שחזור נתונים • מצב ללא אינטרנט'
+        sub: 'ייצוא/שחזור נתונים • איפוסים • מצב אופליין'
       }
     ];
 
@@ -2011,7 +2474,6 @@ function App() {
           <h2 className="text-2xl font-black text-white">הגדרות</h2>
         </div>
 
-        {/* Clean Menu Rows */}
         <div className="space-y-3">
           {menuItems.map(item => (
             <button key={item.id} onClick={() => { haptic(10); setSettingsSheet(item.id); }}
@@ -2033,26 +2495,7 @@ function App() {
           ))}
         </div>
 
-        {/* Quick Edit Programs Shortcut */}
-        <div className="bento-card p-4 mt-2">
-          <div className="flex justify-between items-center mb-3">
-            <span className="text-xs font-black text-white">קיצור דרך לעריכת שמות וימי אימון</span>
-            <span className="text-[10px] text-gray-400">לחץ על תוכנית</span>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {cats.map((cat, idx) => (
-              <button key={cat.id} onClick={() => setEditCatModal({ index: idx, data: cat, direct: true })}
-                className="px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-2 btn-press bg-black/30 border border-white/10 text-white">
-                <span className="w-2.5 h-2.5 rounded-full" style={{backgroundColor: cat.hex}}/>
-                <span>{cat.name}</span>
-                <Ic n="edit" size={12} style={{color: '#94a3b8'}}/>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Auto-Reset & Version Info Pill */}
-        <div className="bento-card p-4 text-center space-y-1.5 bg-black/20">
+        <div className="bento-card p-4 text-center space-y-1.5 bg-black/20 mt-4">
           <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-400">
             <Ic n="shieldCheck" size={15}/> מוכן לעבודה 100% אופליין (ללא אינטרנט)
           </div>
@@ -2075,7 +2518,7 @@ function App() {
     <div className="min-h-screen relative">
       {/* FLOATING TOAST FEEDBACK */}
       {toast && (
-        <div className="fixed left-1/2 z-[250] toast-anim px-4 py-2.5 rounded-2xl glass-dock flex items-center gap-3 max-w-[92vw]"
+        <div className="fixed left-1/2 z-[260] toast-anim px-4 py-2.5 rounded-2xl glass-dock flex items-center gap-3 max-w-[92vw]"
              style={{ top: 'max(calc(env(safe-area-inset-top, 0px) + 12px), 48px)' }} dir="rtl">
           <span className="text-xs font-black text-white whitespace-nowrap">{toast.msg}</span>
           {toast.actionLabel && toast.onAction && (
@@ -2126,23 +2569,44 @@ function App() {
       )}
 
       {/* MODALS & SETTINGS SHEETS */}
-      {editEx && <ExerciseEditModal exercise={editEx} catHex={dispCats.find(c => c.id === workout)?.hex} onSave={saveEx} onClose={() => setEditEx(null)} prefs={prefs} />}
-      
+      {editEx && (
+        <ExerciseEditModal
+          exercise={editEx}
+          catHex={dispCats.find(c => c.id === workout)?.hex}
+          todayKey={todayKey}
+          onSave={saveEx}
+          onClose={() => setEditEx(null)}
+          prefs={prefs}
+        />
+      )}
+
+      {(settingsSheet === 'programs' || settingsSheet === 'schedule') && (
+        <ProgramsAndScheduleSheet
+          initialTab={settingsSheet}
+          cats={cats}
+          sched={sched}
+          setSched={setSched}
+          onAddNew={() => openAddNewCategory(true)}
+          onEditCat={(cat, idx) => setEditCatModal({ data: cat, index: idx, direct: true, isNew: false })}
+          onMoveCat={moveCatDirect}
+          onDeleteCat={delCatDirect}
+          onOpenCat={(catId) => navigate('home', catId)}
+          onClose={() => setSettingsSheet(null)}
+        />
+      )}
+
       {editCatModal && (
         <CategoryEditModal
           category={editCatModal.data}
+          isNew={editCatModal.isNew}
           schedule={sched}
-          allCategories={dispCats}
+          allCategories={editCatModal.direct ? cats : draftCats}
           onClose={() => setEditCatModal(null)}
           onSave={handleSaveCategoryModal}
         />
       )}
 
       {selDate && <DayInfoModal dateInfo={selDate} onClose={() => setSelDate(null)} history={hist} categories={cats} schedule={sched} onUpdateStatus={updateHist} />}
-
-      {settingsSheet === 'schedule' && (
-        <WeeklyScheduleSheet sched={sched} setSched={setSched} cats={cats} onClose={() => setSettingsSheet(null)} />
-      )}
 
       {settingsSheet === 'appearance' && (
         <SheetModal title="מראה, צבעים ובועות" subtitle="התאמת עיצוב האפליקציה" onClose={() => setSettingsSheet(null)}>
